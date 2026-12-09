@@ -1,0 +1,10 @@
+# Downloaded filter lists (see README: not redistributed)
+easylist.txt
+easyprivacy.txt
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+node_modules/
+*.zip
