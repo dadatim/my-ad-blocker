@@ -62,13 +62,14 @@ This overwrites `rules.json` (network rules) and `cosmetic-selectors.js` (generi
 --max <n>               max network rules          (default: 30000)
 --cosmetic-out <file>   output selectors file      (default: cosmetic-selectors.js)
 --max-css <n>           max cosmetic selectors     (default: 5000)
+--no-prioritize         keep rules in file order instead of ranking them
 ```
 
 **What it converts:** `||domain^` style patterns, exception rules (`@@`), `$third-party`, resource types (`$script`, `$image`, ...), `$domain=`, `$match-case`, `$important`, and generic `##selector` hiding rules.
 
 **What it skips** (and counts in its summary): regex filters, `$csp`, `$redirect`, `$removeparam`, procedural cosmetic rules such as `:has-text()`, and site-specific cosmetic rules.
 
-Chrome guarantees only **30,000 static rules** per extension, and EasyList has more than that, so the converter caps its output and keeps room for exception rules.
+Chrome guarantees only **30,000 static rules** per extension, and EasyList has more than that, so the converter caps its output and keeps room for exception rules. When rules have to be dropped, it ranks them first: whole-domain blocks (`||ads.example.com^`) are kept before domain-plus-path rules, which are kept before generic substring patterns, and rules limited to specific sites rank below global ones. Cosmetic selectors are ranked the same way, with simple selectors like `.adbox` ahead of long chained ones. The summary shows how many rules of each kind were kept.
 
 Filter lists are not included in this repository. EasyList is maintained by [easylist.to](https://easylist.to) and is licensed under GPLv3 and CC BY-SA 3.0. Download it yourself and check its license before redistributing any converted output.
 
