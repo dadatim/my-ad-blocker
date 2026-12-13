@@ -18,28 +18,54 @@ chrome.storage.local.get(["enabled", "whitelist"]).then(({ enabled = true, white
   `;
   document.documentElement.appendChild(style);
 
-  // 2) Skip video ads: when the player is in "ad mode", mute, jump to the end, click Skip.
+  // 2) Skip video ads. Nothing runs while you watch normally: a MutationObserver wakes up only
+  //    when the player's class list changes (YouTube adds "ad-showing" when an ad starts).
+  //    While an ad is on screen, a short timer waits for the Skip button to appear.
+  let player = null;
   let adActive = false;
+  let adTimer = null;
   let wasMuted = false;
 
   function handleAds() {
-    const player = document.querySelector(".html5-video-player");
-    const video = player && player.querySelector("video");
-    const showingAd = !!player && player.classList.contains("ad-showing");
+    if (!player) return;
+    const video = player.querySelector("video");
+    const showingAd = player.classList.contains("ad-showing");
 
     if (showingAd && video) {
-      if (!adActive) { adActive = true; wasMuted = video.muted; }
+      if (!adActive) {
+        adActive = true;
+        wasMuted = video.muted;
+        adTimer = setInterval(handleAds, 250);
+      }
       video.muted = true;
       if (isFinite(video.duration) && video.duration > 0) video.currentTime = video.duration;
       const skip = document.querySelector(
         ".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button"
       );
       if (skip) skip.click();
-    } else if (adActive && video) {
+    } else if (adActive) {
       adActive = false;
-      video.muted = wasMuted;   // restore the user's own mute setting
+      clearInterval(adTimer);
+      adTimer = null;
+      if (video) video.muted = wasMuted;   // restore the user's own mute setting
     }
   }
 
-  setInterval(handleAds, 300);
+  const classWatcher = new MutationObserver(handleAds);
+
+  // Find the current player and watch it. Called at startup, after YouTube's in-page
+  // navigation, and as a cheap safety check in case the player element gets replaced.
+  function attach() {
+    const found = document.querySelector(".html5-video-player");
+    if (!found || found === player) return;
+    player = found;
+    classWatcher.disconnect();
+    classWatcher.observe(player, { attributes: true, attributeFilter: ["class"] });
+    handleAds();
+  }
+
+  attach();
+  document.addEventListener("yt-navigate-finish", attach);
+  document.addEventListener("DOMContentLoaded", attach);
+  setInterval(() => { if (!document.hidden) attach(); }, 5000);
 });

@@ -9,7 +9,7 @@ const path = require("node:path");
 const { execFileSync, spawnSync } = require("node:child_process");
 
 const {
-  convertNetworkRule, convertCosmeticRule, scoreRule, selectorCost, convertList
+  convertNetworkRule, convertCosmeticRule, scoreRule, selectorCost, convertList, EXCEPTION_ID_BASE
 } = require("./convert.js");
 
 // ---------------------------------------------------------------- network rules
@@ -203,9 +203,19 @@ test("convertList ignores comments, headers and blanks, and removes duplicates",
   assert.equal(rules.length, 3);   // 2 blocks + 1 allow
 });
 
-test("convertList assigns unique sequential ids starting at 1", () => {
+test("block rules get ids 1, 2, 3... and exception rules get ids above the base", () => {
   const { rules } = convertList(SAMPLE);
-  assert.deepEqual(rules.map((r) => r.id), [1, 2, 3]);
+  assert.deepEqual(rules.map((r) => r.id), [1, 2, EXCEPTION_ID_BASE + 1]);
+  assert.deepEqual(rules.map((r) => r.action.type), ["block", "block", "allow"]);
+});
+
+test("only exception rules have ids above the base (background.js relies on this)", () => {
+  const text = [...Array.from({ length: 20 }, (_, i) => `||ad${i}.com^`),
+                ...Array.from({ length: 5 }, (_, i) => `@@||ok${i}.com^`),
+                "@@||page.example.org^$document"].join("\n");
+  const { rules } = convertList(text);
+  for (const r of rules) assert.equal(r.id > EXCEPTION_ID_BASE, r.action.type !== "block");
+  assert.equal(new Set(rules.map((r) => r.id)).size, rules.length);
 });
 
 test("convertList collects generic selectors and counts skipped lines", () => {

@@ -16,6 +16,10 @@
 
 const fs = require("fs");
 
+// Exception (allow) rules get ids above this number, block rules count up from 1.
+// background.js uses it to tell the two apart without loading the whole rules file.
+const EXCEPTION_ID_BASE = 100000;
+
 const TYPE_MAP = {
   script: "script", image: "image", stylesheet: "stylesheet", object: "object",
   xmlhttprequest: "xmlhttprequest", xhr: "xmlhttprequest", subdocument: "sub_frame",
@@ -171,7 +175,13 @@ function convertList(text, { max = 30000, maxCss = 5000, prioritize = true } = {
   const exceptionBudget = Math.min(exceptions.length, Math.floor(max * 0.2));
   const keptBlocks = blocks.slice(0, max - exceptionBudget);
   const keptExceptions = exceptions.slice(0, exceptionBudget);
-  const rules = [...keptBlocks, ...keptExceptions].map((r, i) => ({ id: i + 1, ...r }));
+  if (keptBlocks.length > EXCEPTION_ID_BASE) {
+    throw new Error(`Too many block rules (${keptBlocks.length}); the limit is ${EXCEPTION_ID_BASE}.`);
+  }
+  const rules = [
+    ...keptBlocks.map((r, i) => ({ id: i + 1, ...r })),
+    ...keptExceptions.map((r, i) => ({ id: EXCEPTION_ID_BASE + i + 1, ...r }))
+  ];
 
   let selectorList = [...selectors];
   if (prioritize) selectorList.sort((a, b) => selectorCost(a) - selectorCost(b) || a.length - b.length);
@@ -239,6 +249,8 @@ function main(args) {
   }
 }
 
-module.exports = { convertNetworkRule, convertCosmeticRule, scoreRule, selectorCost, convertList };
+module.exports = {
+  convertNetworkRule, convertCosmeticRule, scoreRule, selectorCost, convertList, EXCEPTION_ID_BASE
+};
 
 if (require.main === module) main(process.argv.slice(2));

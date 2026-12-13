@@ -14,6 +14,14 @@ A Chrome ad blocker built from scratch on **Manifest V3**, as a learning project
 - **Filter list converter** (`convert.js`): turns EasyList-style filters into DNR rules and CSS selectors.
 - **Best-effort YouTube handling**: hides ad slots, auto-skips video ads, and blocks YouTube's ad endpoints.
 
+## Screenshots
+
+<!-- Add your own screenshots to a docs/ folder, then uncomment these lines. -->
+<!--
+![Popup](docs/popup.png)
+![Element picker](docs/picker.png)
+-->
+
 ## Install (unpacked)
 
 1. Clone or download this repository.
@@ -23,13 +31,13 @@ A Chrome ad blocker built from scratch on **Manifest V3**, as a learning project
 
 ## How to use it
 
-| Action                             | How                                                              |
-| ---------------------------------- | ---------------------------------------------------------------- |
-| Turn blocking on or off everywhere | Main switch in the popup                                         |
-| Turn blocking off for one site     | **Disable on this site** (reloads the page)                      |
-| Review or edit disabled sites      | **Disabled sites** section in the popup                          |
-| Hide a specific element            | **Pick an element to hide**, click it on the page, Esc to cancel |
-| Undo hidden elements               | **Restore hidden elements** in the popup                         |
+| Action | How |
+| --- | --- |
+| Turn blocking on or off everywhere | Main switch in the popup |
+| Turn blocking off for one site | **Disable on this site** (reloads the page) |
+| Review or edit disabled sites | **Disabled sites** section in the popup |
+| Hide a specific element | **Pick an element to hide**, click it on the page, Esc to cancel |
+| Undo hidden elements | **Restore hidden elements** in the popup |
 
 If the picker says to reload the page, reload the tab. Pages that were open before the extension loaded don't have its scripts yet.
 
@@ -63,6 +71,8 @@ This overwrites `rules.json` (network rules) and `cosmetic-selectors.js` (generi
 
 Chrome guarantees only **30,000 static rules** per extension, and EasyList has more than that, so the converter caps its output and keeps room for exception rules. When rules have to be dropped, it ranks them first: whole-domain blocks (`||ads.example.com^`) are kept before domain-plus-path rules, which are kept before generic substring patterns, and rules limited to specific sites rank below global ones. Cosmetic selectors are ranked the same way, with simple selectors like `.adbox` ahead of long chained ones. The summary shows how many rules of each kind were kept.
 
+Block rules get ids 1, 2, 3... and exception (allow) rules get ids above 100,000, so the extension can tell them apart without loading the rules file. Re-run the converter after updating the project.
+
 Filter lists are not included in this repository. EasyList is maintained by [easylist.to](https://easylist.to) and is licensed under GPLv3 and CC BY-SA 3.0. Download it yourself and check its license before redistributing any converted output.
 
 ## Running the tests
@@ -81,7 +91,7 @@ The tests cover option parsing (`$third-party`, `$domain=`, resource types, `$im
 manifest.json            Extension config: permissions, rulesets, content scripts
 rules.json               Network block/allow rules (declarativeNetRequest)
 youtube-rules.json       Small ruleset for YouTube's ad endpoints
-background.js            Service worker: toolbar badge, running total, defaults
+background.js            Service worker: toolbar badge, batched running total, defaults
 content.js               Cosmetic filtering (respects the main switch and whitelist)
 cosmetic-selectors.js    Generated selector list used by content.js
 picker.js                Element picker and per-site hidden elements
@@ -96,6 +106,13 @@ package.json             npm scripts: npm test, npm run convert
 - **Whitelisting** adds dynamic `allowAllRequests` rules at priority 1000, which outrank every block rule.
 - **Element picker** builds a CSS selector that matches exactly one element. It avoids ids and classes that contain long numbers, since those tend to change between visits, and falls back to `:nth-child()` when siblings look alike.
 - **State** (switch, whitelist, hidden elements) lives in `chrome.storage.local`, and content scripts update live when it changes.
+
+## Performance notes
+
+- **The blocked total is written in batches.** Matches are counted in memory and saved to storage about once a second. Counting 500 blocked requests takes 2 storage operations instead of 1,000.
+- **No rules file is loaded at runtime.** The service worker never parses the large `rules.json`.
+- **The YouTube skipper is event driven.** A `MutationObserver` on the player wakes it only when an ad starts, and a short timer runs only while an ad is on screen. Normal viewing runs nothing except a 5-second check that the player element hasn't been replaced.
+- **Cosmetic selectors are ranked and capped** so the stylesheet injected into every page stays small.
 
 ## Limitations
 
