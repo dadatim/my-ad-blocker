@@ -14,14 +14,6 @@ A Chrome ad blocker built from scratch on **Manifest V3**, as a learning project
 - **Filter list converter** (`convert.js`): turns EasyList-style filters into DNR rules and CSS selectors.
 - **Best-effort YouTube handling**: hides ad slots, auto-skips video ads, and blocks YouTube's ad endpoints.
 
-## Screenshots
-
-<!-- Add your own screenshots to a docs/ folder, then uncomment these lines. -->
-<!--
-![Popup](docs/popup.png)
-![Element picker](docs/picker.png)
--->
-
 ## Install (unpacked)
 
 1. Clone or download this repository.
@@ -31,13 +23,13 @@ A Chrome ad blocker built from scratch on **Manifest V3**, as a learning project
 
 ## How to use it
 
-| Action | How |
-| --- | --- |
-| Turn blocking on or off everywhere | Main switch in the popup |
-| Turn blocking off for one site | **Disable on this site** (reloads the page) |
-| Review or edit disabled sites | **Disabled sites** section in the popup |
-| Hide a specific element | **Pick an element to hide**, click it on the page, Esc to cancel |
-| Undo hidden elements | **Restore hidden elements** in the popup |
+| Action                             | How                                                              |
+| ---------------------------------- | ---------------------------------------------------------------- |
+| Turn blocking on or off everywhere | Main switch in the popup                                         |
+| Turn blocking off for one site     | **Disable on this site** (reloads the page)                      |
+| Review or edit disabled sites      | **Disabled sites** section in the popup                          |
+| Hide a specific element            | **Pick an element to hide**, click it on the page, Esc to cancel |
+| Undo hidden elements               | **Restore hidden elements** in the popup                         |
 
 If the picker says to reload the page, reload the tab. Pages that were open before the extension loaded don't have its scripts yet.
 
