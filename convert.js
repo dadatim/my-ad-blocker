@@ -5,27 +5,16 @@
 //                                      [--cosmetic-out cosmetic-selectors.js] [--max-css 5000]
 //                                      [--no-prioritize]
 //
-// When a list has more rules than fit under --max, the most valuable rules are kept first
-// (whole-domain blocks, then domain+path, then generic patterns). --no-prioritize keeps file order.
-//
 // Network rules ("||ads.example.com^$third-party") become DNR block/allow rules.
 // Generic cosmetic rules ("##.ad-banner") become a list of CSS selectors for content.js.
 // Anything this converter can't express safely is skipped and counted in the summary.
+//
+// When a list has more rules than fit under --max, the most valuable rules are kept first
+// (whole-domain blocks, then domain+path, then generic patterns). --no-prioritize keeps file order.
+//
+// The functions are exported so they can be unit tested (see convert.test.js).
 
 const fs = require("fs");
-
-const args = process.argv.slice(2);
-const input = args[0];
-const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
-if (!input || input.startsWith("--")) {
-  console.error("Usage: node convert.js <filter-list.txt> [--out rules.json] [--max 30000]");
-  process.exit(1);
-}
-const OUT = opt("--out", "rules.json");
-const COSMETIC_OUT = opt("--cosmetic-out", "cosmetic-selectors.js");
-const MAX_RULES = parseInt(opt("--max", "30000"), 10);   // Chrome guarantees 30,000 static rules
-const MAX_CSS = parseInt(opt("--max-css", "5000"), 10);
-const PRIORITIZE = !args.includes("--no-prioritize");
 
 const TYPE_MAP = {
   script: "script", image: "image", stylesheet: "stylesheet", object: "object",
@@ -33,11 +22,10 @@ const TYPE_MAP = {
   ping: "ping", media: "media", font: "font", websocket: "websocket", other: "other"
 };
 
-const skipped = {};
-const skip = (why) => { skipped[why] = (skipped[why] || 0) + 1; return null; };
+// Returns a DNR rule object (without id) or null. Skip reasons are counted in `skipped`.
+function convertNetworkRule(raw, skipped = {}) {
+  const skip = (why) => { skipped[why] = (skipped[why] || 0) + 1; return null; };
 
-// Returns a DNR rule object (without id) or null.
-function convertNetworkRule(raw) {
   let line = raw;
   let isException = false;
   if (line.startsWith("@@")) { isException = true; line = line.slice(2); }
@@ -109,12 +97,15 @@ function convertNetworkRule(raw) {
 }
 
 // Returns a CSS selector for a generic "##selector" rule, or null.
-function convertCosmeticRule(line) {
+function convertCosmeticRule(line, skipped = {}) {
   if (!line.startsWith("##")) return null;
   const sel = line.slice(2).trim();
   if (!sel) return null;
   if (/:(-abp-|has-text|xpath|matches-|upward|nth-ancestor|min-text|watch-attr|remove)/.test(sel) ||
-      sel.startsWith("+js(") || /[{}\\]/.test(sel)) return skip("procedural/unsafe cosmetic");
+      sel.startsWith("+js(") || /[{}\\]/.test(sel)) {
+    skipped["procedural/unsafe cosmetic"] = (skipped["procedural/unsafe cosmetic"] || 0) + 1;
+    return null;
+  }
   return sel;
 }
 
@@ -135,76 +126,119 @@ function scoreRule(rule) {
 // Simple selectors (".adbox", "#banner") apply everywhere; long chained ones are usually site-specific.
 const selectorCost = (s) => (/[\s>+~]/.test(s) ? 1 : 0);
 
-const lines = fs.readFileSync(input, "utf8").split(/\r?\n/);
-const seen = new Set();
-let blocks = [];
-const exceptions = [];
-const selectors = new Set();
+// Converts the full text of a filter list. Pure function: no file or console access.
+function convertList(text, { max = 30000, maxCss = 5000, prioritize = true } = {}) {
+  const skipped = {};
+  const seen = new Set();
+  let blocks = [];
+  const exceptions = [];
+  const selectors = new Set();
 
-for (const raw of lines) {
-  const line = raw.trim();
-  if (!line || line.startsWith("!") || line.startsWith("[")) continue;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith("!") || line.startsWith("[")) continue;
 
-  if (/#[@?$%]?#/.test(line)) {                // cosmetic / scriptlet family
-    const sel = convertCosmeticRule(line);
-    if (sel) selectors.add(sel);
-    else if (!line.startsWith("##")) skip("domain-specific or exception cosmetic");
-    continue;
+    if (/#[@?$%]?#/.test(line)) {                // cosmetic / scriptlet family
+      const sel = convertCosmeticRule(line, skipped);
+      if (sel) selectors.add(sel);
+      else if (!line.startsWith("##")) {
+        const why = "domain-specific or exception cosmetic";
+        skipped[why] = (skipped[why] || 0) + 1;
+      }
+      continue;
+    }
+
+    const rule = convertNetworkRule(line, skipped);
+    if (!rule) continue;
+    const key = JSON.stringify(rule);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    (rule.action.type === "block" ? blocks : exceptions).push(rule);
   }
 
-  const rule = convertNetworkRule(line);
-  if (!rule) continue;
-  const key = JSON.stringify(rule);
-  if (seen.has(key)) continue;
-  seen.add(key);
-  (rule.action.type === "block" ? blocks : exceptions).push(rule);
+  const tierOf = new Map();
+  if (prioritize) {
+    const ranked = blocks.map((rule, i) => {
+      const { score, tier } = scoreRule(rule);
+      tierOf.set(rule, tier);
+      return { rule, i, score };
+    });
+    ranked.sort((a, b) => b.score - a.score || a.i - b.i);   // ties keep file order
+    blocks = ranked.map((r) => r.rule);
+  }
+
+  // Keep room for exceptions (up to 20% of the budget) so allow-lists still work.
+  const exceptionBudget = Math.min(exceptions.length, Math.floor(max * 0.2));
+  const keptBlocks = blocks.slice(0, max - exceptionBudget);
+  const keptExceptions = exceptions.slice(0, exceptionBudget);
+  const rules = [...keptBlocks, ...keptExceptions].map((r, i) => ({ id: i + 1, ...r }));
+
+  let selectorList = [...selectors];
+  if (prioritize) selectorList.sort((a, b) => selectorCost(a) - selectorCost(b) || a.length - b.length);
+  const keptSelectors = selectorList.slice(0, maxCss);
+
+  let tiers = null;
+  if (prioritize && blocks.length > keptBlocks.length) {
+    tiers = {};
+    blocks.forEach((r, i) => {
+      const t = tierOf.get(r);
+      tiers[t] = tiers[t] || { kept: 0, total: 0 };
+      tiers[t].total++;
+      if (i < keptBlocks.length) tiers[t].kept++;
+    });
+  }
+
+  return {
+    rules,
+    selectors: keptSelectors,
+    skipped,
+    stats: {
+      blocksKept: keptBlocks.length, blocksTotal: blocks.length,
+      exceptionsKept: keptExceptions.length, exceptionsTotal: exceptions.length,
+      selectorsTotal: selectors.size, tiers
+    }
+  };
 }
 
-const tierOf = new Map();
-if (PRIORITIZE) {
-  const ranked = blocks.map((rule, i) => {
-    const { score, tier } = scoreRule(rule);
-    tierOf.set(rule, tier);
-    return { rule, i, score };
+function main(args) {
+  const input = args[0];
+  const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
+  if (!input || input.startsWith("--")) {
+    console.error("Usage: node convert.js <filter-list.txt> [--out rules.json] [--max 30000] [--no-prioritize]");
+    process.exit(1);
+  }
+  const OUT = opt("--out", "rules.json");
+  const COSMETIC_OUT = opt("--cosmetic-out", "cosmetic-selectors.js");
+  const result = convertList(fs.readFileSync(input, "utf8"), {
+    max: parseInt(opt("--max", "30000"), 10),          // Chrome guarantees 30,000 static rules
+    maxCss: parseInt(opt("--max-css", "5000"), 10),
+    prioritize: !args.includes("--no-prioritize")
   });
-  ranked.sort((a, b) => b.score - a.score || a.i - b.i);   // ties keep file order
-  blocks = ranked.map((r) => r.rule);
-}
+  const { rules, selectors, skipped, stats } = result;
 
-// Keep room for exceptions (up to 20% of the budget) so allow-lists still work.
-const exceptionBudget = Math.min(exceptions.length, Math.floor(MAX_RULES * 0.2));
-const keptBlocks = blocks.slice(0, MAX_RULES - exceptionBudget);
-const keptExceptions = exceptions.slice(0, exceptionBudget);
-const all = [...keptBlocks, ...keptExceptions].map((r, i) => ({ id: i + 1, ...r }));
+  fs.writeFileSync(OUT, JSON.stringify(rules));
+  fs.writeFileSync(
+    COSMETIC_OUT,
+    "// Generated by convert.js. Do not edit by hand.\nconst COSMETIC_SELECTORS = " +
+      JSON.stringify(selectors) + ";\n"
+  );
 
-fs.writeFileSync(OUT, JSON.stringify(all));
-let selectorList = [...selectors];
-if (PRIORITIZE) selectorList.sort((a, b) => selectorCost(a) - selectorCost(b) || a.length - b.length);
-const keptSelectors = selectorList.slice(0, MAX_CSS);
-fs.writeFileSync(
-  COSMETIC_OUT,
-  "// Generated by convert.js. Do not edit by hand.\nconst COSMETIC_SELECTORS = " +
-    JSON.stringify(keptSelectors) + ";\n"
-);
-
-console.log(`Network rules written: ${all.length} -> ${OUT}`);
-console.log(`  block: ${keptBlocks.length} (of ${blocks.length}), allow: ${keptExceptions.length} (of ${exceptions.length})`);
-console.log(`Cosmetic selectors written: ${keptSelectors.length} (of ${selectors.size}) -> ${COSMETIC_OUT}`);
-if (PRIORITIZE && blocks.length > keptBlocks.length) {
-  const stats = {};
-  blocks.forEach((r, i) => {
-    const t = tierOf.get(r);
-    stats[t] = stats[t] || { kept: 0, total: 0 };
-    stats[t].total++;
-    if (i < keptBlocks.length) stats[t].kept++;
-  });
-  console.log("Kept by priority:");
-  for (const t of ["whole-domain", "domain + path", "other anchored", "generic pattern"]) {
-    if (stats[t]) console.log(`  ${t}: ${stats[t].kept} of ${stats[t].total}`);
+  console.log(`Network rules written: ${rules.length} -> ${OUT}`);
+  console.log(`  block: ${stats.blocksKept} (of ${stats.blocksTotal}), allow: ${stats.exceptionsKept} (of ${stats.exceptionsTotal})`);
+  console.log(`Cosmetic selectors written: ${selectors.length} (of ${stats.selectorsTotal}) -> ${COSMETIC_OUT}`);
+  if (stats.tiers) {
+    console.log("Kept by priority:");
+    for (const t of ["whole-domain", "domain + path", "other anchored", "generic pattern"]) {
+      if (stats.tiers[t]) console.log(`  ${t}: ${stats.tiers[t].kept} of ${stats.tiers[t].total}`);
+    }
+  }
+  const reasons = Object.entries(skipped).sort((a, b) => b[1] - a[1]);
+  if (reasons.length) {
+    console.log("Skipped:");
+    for (const [why, n] of reasons) console.log(`  ${n}  ${why}`);
   }
 }
-const reasons = Object.entries(skipped).sort((a, b) => b[1] - a[1]);
-if (reasons.length) {
-  console.log("Skipped:");
-  for (const [why, n] of reasons) console.log(`  ${n}  ${why}`);
-}
+
+module.exports = { convertNetworkRule, convertCosmeticRule, scoreRule, selectorCost, convertList };
+
+if (require.main === module) main(process.argv.slice(2));

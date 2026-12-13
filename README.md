@@ -73,6 +73,16 @@ Chrome guarantees only **30,000 static rules** per extension, and EasyList has m
 
 Filter lists are not included in this repository. EasyList is maintained by [easylist.to](https://easylist.to) and is licensed under GPLv3 and CC BY-SA 3.0. Download it yourself and check its license before redistributing any converted output.
 
+## Running the tests
+
+The converter has a unit test suite (39 tests) that needs nothing installed beyond Node.js 18 or newer:
+
+```bash
+npm test
+```
+
+The tests cover option parsing (`$third-party`, `$domain=`, resource types, `$important`, `$document`), the filters that must be skipped (regex, `$csp`, non-ASCII, malformed patterns), duplicate removal, the rule cap and exception budget, the ranking order, Chrome's structural requirements for every generated rule, and the command line itself.
+
 ## How it works
 
 ```
@@ -85,7 +95,9 @@ cosmetic-selectors.js    Generated selector list used by content.js
 picker.js                Element picker and per-site hidden elements
 youtube.js               YouTube ad slot hiding and video ad skipping
 popup.html / popup.js    Popup UI: switch, whitelist manager, element picker
-convert.js               EasyList to declarativeNetRequest converter
+convert.js               EasyList to declarativeNetRequest converter (also importable as a module)
+convert.test.js          Unit tests for the converter (Node's built-in test runner)
+package.json             npm scripts: npm test, npm run convert
 ```
 
 - **Blocking** happens in the browser through static rulesets. The extension never reads request contents, so it needs no `webRequest` permission.
@@ -106,13 +118,13 @@ convert.js               EasyList to declarativeNetRequest converter
 - How Manifest V3 extensions are structured: service workers, content scripts, popups and message passing.
 - The `declarativeNetRequest` API: rule priorities, `allow` vs `allowAllRequests`, static vs dynamic rules, and rule limits.
 - Parsing the Adblock Plus filter syntax and mapping it to a different rule model.
+- Refactoring a script into testable functions, and checking the refactor by comparing old and new output on a 4,000-line stress list.
 - Generating stable CSS selectors, and why one invalid selector can break a whole stylesheet if rules aren't written separately.
 
 ## Roadmap
 
 - Options page with toggles for cosmetic filtering and YouTube handling
 - EasyPrivacy as a second ruleset
-- Tests for `convert.js`
 - Per-site list of hidden elements in the popup
 
 ## License

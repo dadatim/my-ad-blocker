@@ -1,0 +1,11 @@
+{
+  "name": "my-ad-blocker",
+  "version": "0.4.0",
+  "private": true,
+  "description": "A Manifest V3 Chrome ad blocker with an EasyList to declarativeNetRequest converter.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test",
+    "convert": "node convert.js easylist.txt"
+  }
+}
